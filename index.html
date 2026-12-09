@@ -78,6 +78,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 #micBar i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent)}
 #micBar u{position:absolute;top:0;bottom:0;width:2px;background:#ffcc4d;left:0}
 #micNote{min-width:46px;color:var(--text)}
+#micDiag{position:absolute;right:10px;top:10px;max-width:60%;text-align:right;font:12px/1.4 ui-monospace,Consolas,monospace;color:#9fb0c6;background:rgba(14,17,22,.8);padding:4px 8px;border-radius:6px;pointer-events:none;z-index:5}
 @media (max-width:900px), (pointer:coarse){
   #top{flex-wrap:nowrap;overflow-x:auto;padding:6px 8px;gap:6px;scrollbar-width:none}
   #top::-webkit-scrollbar{display:none}
@@ -127,6 +128,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
   <main id="stage">
     <canvas id="cv"></canvas>
     <div id="hud"><div id="hudTitle"></div><div id="hudMain"></div><div id="hudSub"></div></div>
+    <div id="micDiag" hidden></div>
 
     <div id="welcome" class="overlay">
       <div class="card">
@@ -524,15 +526,24 @@ async function toggleMic() {
   ensureAudio();
   try {
     MIC.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) { toast('No he podido usar el micrófono (' + e.name + '). Revisa el permiso del navegador.'); return; }
+  } catch (e) {
+    // Algunos móviles rechazan esas opciones: probar con las de por defecto
+    try { MIC.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e2) { toast('No he podido usar el micrófono (' + e2.name + '). Revisa el permiso del navegador para esta página.'); return; }
+  }
+  // En iPhone el audio puede quedarse en pausa al activar el micro: reanudarlo
+  try { if (AC.state !== 'running') await AC.resume(); } catch (e) {}
   const src = AC.createMediaStreamSource(MIC.stream);
   const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 45;
   MIC.an = AC.createAnalyser(); MIC.an.fftSize = 4096;
-  src.connect(hp).connect(MIC.an);
+  // Salida en silencio hacia los altavoces: algunos navegadores no procesan nodos desconectados
+  const mute = AC.createGain(); mute.gain.value = 0;
+  src.connect(hp).connect(MIC.an); MIC.an.connect(mute).connect(AC.destination);
+  MIC.src = src; MIC.mute = mute;
   MIC.raw = new Float32Array(4096); MIC.ds = new Float32Array(2048); MIC.d = new Float32Array(1024);
-  MIC.sr = AC.sampleRate / 2; MIC.noise = 0.003; MIC.cur = null; MIC.cand = null; MIC.candN = 0;
+  MIC.sr = AC.sampleRate / 2; MIC.noise = 0.001; MIC.cur = null; MIC.cand = null; MIC.candN = 0; MIC.lastF = 0;
   MIC.on = true; MIC.timer = setInterval(micTick, 25);
-  $('#micInfo').hidden = false; $('#welcome').hidden = !!S.song || $('#welcome').hidden;
+  $('#micInfo').hidden = false; $('#micDiag').hidden = false; $('#welcome').hidden = !!S.song || $('#welcome').hidden;
   updateButtons();
   toast('Micrófono activado. Toca una nota y mira si aparece arriba. Consejo: usa auriculares o pon el acompañamiento en Silencio.', true);
 }
@@ -540,7 +551,8 @@ function stopMic() {
   clearInterval(MIC.timer);
   if (MIC.stream) MIC.stream.getTracks().forEach(t => t.stop());
   if (MIC.cur != null) noteOff(MIC.cur);
-  MIC.cur = null; MIC.on = false; $('#micInfo').hidden = true; updateButtons();
+  try { MIC.src.disconnect(); MIC.mute.disconnect(); } catch (e) {}
+  MIC.cur = null; MIC.on = false; $('#micInfo').hidden = true; $('#micDiag').hidden = true; updateButtons();
 }
 function yin(x, sr) {
   const W = 1024, tMin = Math.max(2, Math.floor(sr / 2100)), tMax = Math.min(Math.floor(sr / 50), x.length - W - 2);
@@ -564,16 +576,18 @@ function micTick() {
   const raw = MIC.raw; MIC.an.getFloatTimeDomainData(raw);
   let s = 0; for (let i = 3072; i < 4096; i++) s += raw[i] * raw[i];
   const rms = Math.sqrt(s / 1024), now = performance.now();
-  const gate = Math.max(0.004, MIC.noise * 3);
-  if (MIC.cur == null && rms < gate) MIC.noise = MIC.noise * 0.97 + rms * 0.03;
-  if (rms > gate && rms > MIC.prev * 1.6 + 0.002) { MIC.onsetAt = now; MIC.cand = null; MIC.candN = 0; }   // ataque de una tecla
+  // Ruido de fondo: baja enseguida y sube despacio (así se adapta aunque la sala sea ruidosa)
+  if (MIC.cur == null) MIC.noise = rms < MIC.noise ? rms : MIC.noise + (rms - MIC.noise) * 0.01;
+  const gate = Math.max(0.0012, MIC.noise * 2.5);
+  if (rms > gate && rms > MIC.prev * 1.5 + gate * 0.3) { MIC.onsetAt = now; MIC.cand = null; MIC.candN = 0; }   // ataque de una tecla
   MIC.prev = rms;
-  let midi = null;
+  let midi = null; MIC.lastF = 0;
   if (rms > gate) {
     const ds = MIC.ds; for (let i = 0; i < 2048; i++) ds[i] = (raw[2 * i] + raw[2 * i + 1]) * 0.5;
     const f = yin(ds, MIC.sr);
-    if (f) { const m = 69 + 12 * Math.log2(f / 440), mr = Math.round(m); if (Math.abs(m - mr) < 0.35 && mr >= 21 && mr <= 108) midi = mr; }
+    if (f) { MIC.lastF = f; const m = 69 + 12 * Math.log2(f / 440), mr = Math.round(m); if (Math.abs(m - mr) < 0.4 && mr >= 21 && mr <= 108) midi = mr; }
   }
+  MIC.lastRms = rms; MIC.lastGate = gate;
   if (midi != null) { const until = MIC.autoUntil.get(midi); if (until && until > now) midi = null; }   // es el acompañamiento de la app
   // Justo tras un ataque la ventana aún contiene la nota anterior: no contarla como repetición
   if (midi != null && midi === MIC.cur && now - MIC.onsetAt < 65) midi = null;
@@ -596,6 +610,14 @@ function micTick() {
   const lvl = v => Math.min(100, Math.sqrt(v / 0.15) * 100) + '%';
   $('#micBar i').style.width = lvl(rms); $('#micBar u').style.left = lvl(gate);
   $('#micNote').textContent = MIC.cur != null ? noteName(MIC.cur) : '–';
+  // Diagnóstico visible (se actualiza ~6 veces por segundo)
+  if (!MIC.diagAt || now - MIC.diagAt > 160) {
+    MIC.diagAt = now;
+    const tr = MIC.stream && MIC.stream.getAudioTracks()[0];
+    const f = MIC.lastF;
+    $('#micDiag').textContent = `🎤 audio: ${AC ? AC.state + ' · ' + AC.sampleRate : '?'} Hz · micro: ${tr ? (tr.muted ? 'silenciado' : tr.readyState) : '?'} · nivel ${(rms * 1000).toFixed(1)} / umbral ${(gate * 1000).toFixed(1)}` +
+      ` · tono: ${f ? f.toFixed(0) + ' Hz (' + noteName(Math.round(69 + 12 * Math.log2(f / 440))) + ')' : '—'}`;
+  }
 }
 
 // Teclas táctiles en la pantalla
