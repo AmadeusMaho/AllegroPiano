@@ -99,6 +99,13 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 .badge.ia{background:#3a2f1d;color:#f3d9a8}
 .badge.lib{background:#1d3a2f;color:#b8f5d0}
 #sResults h3{font-size:14px;color:var(--muted);margin:6px 2px;font-weight:600}
+.pv{margin-top:6px}
+.pvr{position:relative;height:56px;border-radius:6px;overflow:hidden;background:#0b0e13;border:1px solid var(--line);cursor:pointer}
+.pvr canvas{width:100%;height:100%;display:block}
+.pvr i{position:absolute;top:0;bottom:0;width:2px;background:#ffcc4d;left:0;display:none;box-shadow:0 0 6px #ffcc4d}
+.pvi{font-size:12px;color:#c4ccd8;margin-top:4px}
+.pvb{display:flex;gap:8px;align-items:center;margin-top:4px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.lv-easy{color:#5ad19a}.lv-mid{color:#ffb347}.lv-hard{color:#ff6470}
 @media (max-height:520px){
   #searchModal{padding:4px}
   #searchModal .card{padding:8px 10px;max-height:100%}
@@ -417,9 +424,9 @@ function ensureAudio() {
   }
   if (AC.state === 'suspended') AC.resume();
 }
-function tone(p, v = 90, dur = null) {
+function tone(p, v = 90, dur = null, when = null) {
   if (!AC) return () => {};
-  const t = AC.currentTime, f = 440 * Math.pow(2, (p - 69) / 12);
+  const t = when != null ? Math.max(when, AC.currentTime) : AC.currentTime, f = 440 * Math.pow(2, (p - 69) / 12);
   const peak = 0.04 + 0.2 * Math.pow(v / 127, 1.4);
   const out = AC.createGain(), lp = AC.createBiquadFilter();
   lp.type = 'lowpass'; lp.frequency.value = Math.min(12000, f * 7); lp.Q.value = 0.4;
@@ -476,7 +483,8 @@ function noteOn(p, v, src) {
   let ok = null;
   if (S.song && !S.finished) {
     if (!S.playing) setPlaying(true);
-    else ok = S.mode === 'wait' ? judgeWait(p, src === 'mic') : judgeRhythm(p, src === 'mic');
+    else ok = S.mode === 'wait' ? judgeWait(p, src === 'mic')
+      : judgeRhythm(p, src === 'mic' ? MIC_LAT : src === 'micpoly' ? MIC_LAT_POLY : 0, src === 'mic');
   }
   S.pressed.set(p, { ok });
 }
@@ -502,9 +510,9 @@ function judgeWait(p, mic = false) {
   S.stats.wrong++;
   return false;
 }
-function judgeRhythm(p, mic = false) {
+function judgeRhythm(p, lat = 0, mic = false) {
   const st = S.stats, w = RWIN * S.speed, arr = S.userNotes;
-  const t = S.time - (mic ? MIC_LAT * S.speed : 0);   // el micrófono llega un poco tarde: se compensa
+  const t = S.time - lat * S.speed;   // el micrófono llega un poco tarde: se compensa
   let best = null, bd = 1e9;
   for (let i = lowerBound(arr, t - w); i < arr.length && arr[i].s <= t + w; i++) {
     const n = arr[i]; if (n.state !== 'pending') continue;
@@ -566,9 +574,10 @@ function bindMidi() {
 }
 
 // Micrófono: detecta la nota que suena (algoritmo YIN) y los ataques de cada tecla
-const MIC_LAT = 0.065;
+const MIC_LAT = 0.065, MIC_LAT_POLY = 0.12;
 const MIC = { on: false, stream: null, an: null, raw: null, ds: null, d: null, sr: 48000, timer: 0,
-  cur: null, cand: null, candN: 0, prev: 0, noise: 0.003, peak: 0, onsetAt: 0, lowN: 0, autoUntil: new Map() };
+  cur: null, cand: null, candN: 0, prev: 0, noise: 0.003, peak: 0, onsetAt: 0, lowN: 0, autoUntil: new Map(),
+  lastOnset: -1e9, polyHit: new Set(), prevSpec: new Float32Array(4096), baseSpec: new Float32Array(4096), hasPrev: false, hasBase: false };
 async function toggleMic() {
   if (MIC.on) { stopMic(); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -589,13 +598,13 @@ async function toggleMic() {
   // Las notas más graves se siguen detectando por sus armónicos.
   const hp1 = AC.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = HP_FREQ;
   const hp2 = AC.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = HP_FREQ;
-  MIC.an = AC.createAnalyser(); MIC.an.fftSize = 4096;
+  MIC.an = AC.createAnalyser(); MIC.an.fftSize = SPEC_N;
   // Salida en silencio hacia los altavoces: algunos navegadores no procesan nodos desconectados
   const mute = AC.createGain(); mute.gain.value = 0;
   src.connect(hp1).connect(hp2).connect(MIC.an); MIC.an.connect(mute).connect(AC.destination);
   MIC.src = src; MIC.mute = mute;
-  MIC.raw = new Float32Array(4096);
-  MIC.sr = AC.sampleRate; MIC.noise = 0.001; MIC.cur = null; MIC.cand = null; MIC.candN = 0; MIC.lastF = 0;
+  MIC.raw = new Float32Array(SPEC_N);
+  MIC.sr = AC.sampleRate; MIC.noise = 0.001; MIC.hasPrev = false; MIC.hasBase = false; MIC.lastOnset = -1e9; MIC.polyHit.clear(); MIC.cur = null; MIC.cand = null; MIC.candN = 0; MIC.lastF = 0;
   MIC.on = true; MIC.timer = setInterval(micTick, 25);
   $('#micInfo').hidden = false; $('#micDiag').hidden = false; $('#welcome').hidden = !!S.song || $('#welcome').hidden;
   updateButtons();
@@ -610,12 +619,12 @@ function stopMic() {
 }
 // Detector de tono MPM (McLeod): autocorrelación normalizada calculada con FFT, a resolución completa
 const HP_FREQ = 80;
-const MPM = (() => {
-  const N = 2048, n = 4096, re = new Float64Array(n), im = new Float64Array(n), xs = new Float64Array(N), nsdf = new Float64Array(N / 2 + 1);
+function makeFFT(n) {
+  const re = new Float64Array(n), im = new Float64Array(n);
   const rev = new Uint32Array(n), cs = new Float64Array(n / 2), sn = new Float64Array(n / 2);
   for (let i = 0, bits = Math.log2(n); i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
   for (let i = 0; i < n / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / n); sn[i] = Math.sin(2 * Math.PI * i / n); }
-  function fft(inv) {
+  function run(inv) {
     for (let i = 0; i < n; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
     for (let size = 2; size <= n; size <<= 1) {
       const half = size >> 1, step = n / size;
@@ -626,6 +635,11 @@ const MPM = (() => {
       }
     }
   }
+  return { re, im, run };
+}
+const MPM = (() => {
+  const N = 2048, n = 4096, F = makeFFT(n), re = F.re, im = F.im, xs = new Float64Array(N), nsdf = new Float64Array(N / 2 + 1);
+  const fft = inv => F.run(inv);
   return function detect(x, sr) {
     const off = x.length - N; let mean = 0;
     for (let i = 0; i < N; i++) mean += x[off + i]; mean /= N;
@@ -657,15 +671,67 @@ const MPM = (() => {
     return { f: sr / (best + (den ? (a - c) / (2 * den) : 0)), clarity };
   };
 })();
+
+// Espectro (FFT de 8192 con ventana de Hann) en dB, para comprobar acordes
+const SPEC_N = 8192;
+const SPEC = (() => {
+  const F = makeFFT(SPEC_N), win = new Float64Array(SPEC_N), db = new Float32Array(SPEC_N / 2);
+  for (let i = 0; i < SPEC_N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (SPEC_N - 1));
+  return function spectrum(x) {
+    const off = x.length - SPEC_N;
+    F.im.fill(0);
+    for (let i = 0; i < SPEC_N; i++) F.re[i] = x[off + i] * win[i];
+    F.run(false);
+    for (let k = 0; k < SPEC_N / 2; k++) db[k] = 10 * Math.log10(F.re[k] * F.re[k] + F.im[k] * F.im[k] + 1e-20);
+    return db;
+  };
+})();
+// ¿Suena la nota p en este espectro? (y ha empezado a sonar en este ataque, no antes)
+function notePresent(p, spec, base, sr, specMax) {
+  const binHz = sr / SPEC_N, f = 440 * Math.pow(2, (p - 69) / 12), last = spec.length - 1;
+  const pk = (arr, hz) => { const k = hz / binHz; let m = -300; for (let i = Math.max(1, Math.floor(k * 0.986)); i <= Math.min(last, Math.ceil(k * 1.014)); i++) if (arr[i] > m) m = arr[i]; return m; };
+  const floor = hz => { const k = hz / binHz; let s = 0, c = 0;
+    for (const [a, b] of [[0.89, 0.955], [1.045, 1.12]]) for (let i = Math.floor(k * a); i <= Math.ceil(k * b); i++) if (i > 0 && i <= last) { s += spec[i]; c++; }
+    return c ? s / c : -300; };
+  const prom = hz => hz < sr / 2 - 200 ? pk(spec, hz) - floor(hz) : -99;
+  const p1 = prom(f), p2 = prom(2 * f), p3 = prom(3 * f);
+  let ok;
+  if (f < 150) ok = p2 >= 8 && p3 >= 6;             // graves: el fundamental apenas llega al micro del móvil
+  else if (f > 1000) ok = p1 >= 12;                  // agudos: casi solo fundamental
+  else ok = p1 >= 10 && (p2 >= 6 || p3 >= 6);
+  if (!ok) return false;
+  const hz0 = f < 150 ? 2 * f : f, now = pk(spec, hz0);
+  if (now < specMax - 35) return false;              // demasiado débil frente a lo que más suena
+  if (base && now - pk(base, hz0) < 3) return false; // ya sonaba antes del ataque (nota que aún resuena)
+  return true;
+}
+// Notas que la canción espera ahora mismo de ti (para comprobar acordes)
+function expectedNow() {
+  if (!S.song || !S.playing) return null;
+  if (S.mode === 'wait') {
+    const c = S.chords[S.chordPtr];
+    if (!c || c.t - S.time > EARLY) return null;
+    return { pending: [...c.pitches].filter(p => !c.got.has(p)), total: c.pitches.size };
+  }
+  const t = S.time - MIC_LAT * S.speed, w = RWIN * S.speed, arr = S.userNotes, pending = new Set(), all = new Set();
+  for (let i = lowerBound(arr, t - w); i < arr.length && arr[i].s <= t + w; i++) { all.add(arr[i].p); if (arr[i].state === 'pending') pending.add(arr[i].p); }
+  return { pending: [...pending], total: all.size };
+}
 function micTick() {
   const raw = MIC.raw; MIC.an.getFloatTimeDomainData(raw);
-  let s = 0; for (let i = 3072; i < 4096; i++) s += raw[i] * raw[i];
+  let s = 0; for (let i = raw.length - 1024; i < raw.length; i++) s += raw[i] * raw[i];
   const rms = Math.sqrt(s / 1024), now = performance.now();
   // Ruido de fondo: baja enseguida y sube despacio (así se adapta aunque la sala sea ruidosa)
   if (MIC.cur == null) MIC.noise = rms < MIC.noise ? rms : MIC.noise + (rms - MIC.noise) * 0.01;
   const gate = Math.max(0.0012, MIC.noise * 2.5);
-  if (rms > gate && rms > MIC.prev * 1.5 + gate * 0.3) { MIC.onsetAt = now; MIC.cand = null; MIC.candN = 0; }   // ataque de una tecla
+  const onset = rms > gate && rms > MIC.prev * 1.5 + gate * 0.3;
+  if (onset) {   // ataque de una tecla
+    MIC.onsetAt = now; MIC.lastOnset = now; MIC.cand = null; MIC.candN = 0; MIC.polyHit.clear();
+    MIC.hasBase = MIC.hasPrev; if (MIC.hasPrev) MIC.baseSpec.set(MIC.prevSpec);
+  }
   MIC.prev = rms;
+  // ¿Espera la canción un acorde ahora?
+  const exp = expectedNow(), chord = !!exp && exp.total >= 2;
   let midi = null; MIC.lastF = 0;
   if (rms > gate) {
     const r = MPM(raw, MIC.sr);
@@ -683,9 +749,28 @@ function micTick() {
     if (reattack || (midi !== MIC.cur && MIC.candN >= 3)) {
       if (MIC.cur != null) noteOff(MIC.cur);
       MIC.cur = midi; MIC.peak = rms; MIC.onsetAt = 0; MIC.lowN = 0;
-      noteOn(midi, Math.min(127, 40 + Math.round(rms * 600)), 'mic');
+      // En un acorde, el detector de una sola nota puede oír una nota «fantasma»: solo cuenta si es una de las esperadas
+      const near = q => q === midi || Math.abs(q - midi) === 12;
+      if (MIC.polyHit.has(midi)) S.pressed.set(midi, { ok: true });
+      else if (chord && !exp.pending.some(near)) S.pressed.set(midi, { ok: null });
+      else { MIC.polyHit.add(midi); noteOn(midi, Math.min(127, 40 + Math.round(rms * 600)), 'mic'); }   // cada ataque cuenta una sola vez
     }
   }
+  // Acordes: comprobar en el espectro cada nota esperada, desde poco después del ataque
+  if (S.playing) {
+    const spec = SPEC(raw), lo = Math.floor(60 * SPEC_N / MIC.sr), hi = Math.min(spec.length - 1, Math.ceil(5000 * SPEC_N / MIC.sr));
+    let specMax = -300; for (let k = lo; k <= hi; k++) if (spec[k] > specMax) specMax = spec[k];
+    const since = now - MIC.lastOnset;
+    if (chord && rms > gate && since >= 60 && since <= 500) {
+      for (const p of exp.pending) {
+        if (MIC.polyHit.has(p) || !notePresent(p, spec, MIC.hasBase ? MIC.baseSpec : null, MIC.sr, specMax)) continue;
+        MIC.polyHit.add(p);
+        noteOn(p, 80, 'micpoly');
+        setTimeout(() => { if (MIC.cur !== p) S.pressed.delete(p); }, 250);
+      }
+    }
+    MIC.prevSpec.set(spec); MIC.hasPrev = true;
+  } else MIC.hasPrev = false;
   if (MIC.cur != null) {
     MIC.peak = Math.max(MIC.peak, rms);
     if (rms < gate || rms < MIC.peak * 0.06) { if (++MIC.lowN >= 3) { noteOff(MIC.cur); MIC.cur = null; } }
@@ -979,6 +1064,7 @@ async function loadFile(file) {
 }
 // Carga un MIDI (de archivo, búsqueda o biblioteca) y lo guarda en «Tus canciones»
 function loadBuffer(title, buf, src, save = true) {
+  stopPreview();
   const parts = parseMidi(buf);
   loadSong(title, parts);
   if (save) libAdd(title, src, buf);
@@ -1026,7 +1112,79 @@ function openSearch() {
   if (!SR_.items.length || !$('#sQ').value.trim()) renderLib();
   setTimeout(() => $('#sQ').focus(), 50);
 }
-function closeSearch() { $('#searchModal').hidden = true; }
+function closeSearch() { stopPreview(); $('#searchModal').hidden = true; }
+
+/* ───────────── Vista previa de un MIDI ───────────── */
+const PV = { pv: null, voices: [], timer: 0, raf: 0 };
+function analyzeParts(parts) {
+  const mel = parts.filter(p => !p.drums && p.notes.length), all = mel.flatMap(p => p.notes);
+  const dur = all.reduce((m, n) => Math.max(m, n.e), 0);
+  // Las pistas que tocarías tú por defecto (igual que al cargar la canción)
+  const mine = mel.length <= 2 ? mel : [mel.reduce((a, c) => c.notes.length > a.notes.length ? c : a)];
+  const my = mine.flatMap(p => p.notes).sort((a, b) => a.s - b.s);
+  let maxChord = my.length ? 1 : 0, cur = 0, t0 = -1;
+  for (const n of my) { if (n.s - t0 < 0.04) cur++; else { cur = 1; t0 = n.s; } if (cur > maxChord) maxChord = cur; }
+  const span = my.length > 1 ? my[my.length - 1].s - my[0].s : 0, nps = span > 0 ? my.length / span : 0;
+  let lo = 127, hi = 0; for (const n of all) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
+  const level = nps < 1.6 && maxChord <= 2 ? ['Fácil', 'easy'] : nps < 3.5 && maxChord <= 4 ? ['Media', 'mid'] : ['Difícil', 'hard'];
+  return { dur, parts: mel.length, notes: all.length, lo, hi, nps, maxChord, level, mel };
+}
+function showPreview(host, buf) {
+  stopPreview();
+  let parts;
+  try { parts = parseMidi(buf).filter(p => p.notes.length); } catch (e) { toast('No he podido leer ese MIDI: ' + e.message); return; }
+  const a = analyzeParts(parts);
+  if (!a.notes) { toast('Ese MIDI no tiene notas de piano o melodía.'); return; }
+  host.querySelectorAll(':scope > .pv').forEach(x => x.remove());
+  const pv = document.createElement('div'); pv.className = 'pv';
+  const m = Math.floor(a.dur / 60), s = String(Math.round(a.dur % 60)).padStart(2, '0');
+  pv.innerHTML = `<div class="pvr" title="Toca para escuchar desde ese punto"><canvas></canvas><i></i></div>
+    <div class="pvi">${m}:${s} · ${a.parts} ${a.parts === 1 ? 'pista' : 'pistas'} · ${a.notes} notas · ${noteName(a.lo)}–${noteName(a.hi)} ·
+      <b class="lv-${a.level[1]}">Dificultad: ${a.level[0]}</b> <small>(${a.nps.toFixed(1).replace('.', ',')} notas/s${a.maxChord > 1 ? ', acordes de hasta ' + a.maxChord : ''})</small></div>
+    <div class="pvb"><button data-pv="1">▶ Escuchar</button><span>Toca la mini partitura para escuchar desde ahí.</span></div>`;
+  host.appendChild(pv);
+  pv._a = a;
+  drawRoll(pv.querySelector('canvas'), a);
+  playPreview(pv);
+}
+function drawRoll(cv2, a) {
+  const r = cv2.getBoundingClientRect(), d = window.devicePixelRatio || 1, W = r.width || 300, H = r.height || 56;
+  cv2.width = Math.round(W * d); cv2.height = Math.round(H * d);
+  const c = cv2.getContext('2d'); c.scale(d, d);
+  const lo = a.lo - 1, hi = a.hi + 1, rowH = H / (hi - lo + 1), D = Math.max(1, a.dur);
+  a.mel.forEach((pt, i) => {
+    c.fillStyle = PALETTE[i % PALETTE.length];
+    for (const n of pt.notes) c.fillRect(n.s / D * W, (hi - n.p) * rowH, Math.max(1, (n.e - n.s) / D * W), Math.max(1.5, rowH));
+  });
+}
+function playPreview(pv, from = null) {
+  stopPreview(); ensureAudio(); if (!AC) return;
+  const a = pv._a, notes = a.mel.flatMap(p => p.notes).sort((x, y) => x.s - y.s);
+  const first = from != null ? from : (notes.length ? notes[0].s : 0), until = first + 45;   // hasta 45 s
+  let i = lowerBound(notes, first - 0.01);
+  const t0 = AC.currentTime + 0.12, line = pv.querySelector('.pvr i');
+  PV.pv = pv; pv.querySelector('[data-pv]').textContent = '⏹ Parar'; line.style.display = 'block';
+  const pos = () => AC.currentTime - t0 + first;
+  const tick = () => {
+    const now = AC.currentTime;
+    PV.voices = PV.voices.filter(v => v.end > now);
+    while (i < notes.length && notes[i].s < pos() + 1 && notes[i].s < until) {
+      const n = notes[i++], dur = Math.min(4, n.e - n.s);
+      if (PV.voices.length < 48) PV.voices.push({ rel: tone(n.p, Math.min(105, n.v), dur, t0 + n.s - first), end: t0 + n.s - first + dur + 1 });
+    }
+    if (pos() > Math.min(until, a.dur) + 0.4) stopPreview();
+  };
+  tick(); PV.timer = setInterval(tick, 150);
+  const frame = () => { line.style.left = Math.min(100, Math.max(0, pos() / Math.max(1, a.dur) * 100)) + '%'; PV.raf = requestAnimationFrame(frame); };
+  frame();
+}
+function stopPreview() {
+  clearInterval(PV.timer); cancelAnimationFrame(PV.raf);
+  for (const v of PV.voices) v.rel(null, true);
+  PV.voices = [];
+  if (PV.pv) { const b = PV.pv.querySelector('[data-pv]'); if (b) b.textContent = '▶ Escuchar'; const l = PV.pv.querySelector('.pvr i'); if (l) l.style.display = 'none'; }
+  PV.pv = null;
+}
 function renderExt(q) {
   const e = encodeURIComponent(q || 'piano');
   $('#sExt').innerHTML = 'Buscar también en: ' + EXT.map(([n, f]) => `<a href="${esc(f(e))}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join('') +
@@ -1037,7 +1195,7 @@ function renderLib() {
   $('#sResults').innerHTML = list.length
     ? '<h3>Tus canciones (guardadas en este dispositivo)</h3>' + list.map(x => `<div class="res">
         <div class="rt"><div><span class="badge lib">${esc(x.src)}</span>${esc(x.title)}</div><small>${new Date(x.at).toLocaleDateString('es')}</small></div>
-        <button class="primary" data-lib="${esc(x.id)}">▶ Practicar</button><button data-del="${esc(x.id)}" title="Quitar de la lista">🗑</button></div>`).join('')
+        <button class="primary" data-lib="${esc(x.id)}">▶ Practicar</button><button data-libprev="${esc(x.id)}" title="Vista previa">👂</button><button data-del="${esc(x.id)}" title="Quitar de la lista">🗑</button></div>`).join('')
     : '<p class="hint">Escribe el nombre de una canción o de un artista. Hay más resultados en inglés («moonlight sonata», «river flows in you»…). Añade «piano» para encontrar arreglos de piano.</p>';
 }
 async function searchBit(q, p) {
@@ -1081,7 +1239,7 @@ function renderResults() {
   box.innerHTML = SR_.items.map((it, i) => `<div class="res" data-i="${i}">
       <div class="rt"><div><span class="badge ${it.src}">${it.src === 'bit' ? 'BitMidi' : 'Archive.org'}</span>${esc(it.title)}${/piano/i.test(it.title) ? ' 🎹' : ''}</div>
       <small>${esc(it.meta || '')} · <a href="${esc(it.page)}" target="_blank" rel="noopener">ver en la web ↗</a></small><div class="sub"></div></div>
-      <button class="primary" data-act="play">▶ Practicar</button><button data-act="save" title="Guardar el archivo .mid en tu dispositivo">⬇</button></div>`).join('') +
+      <button class="primary" data-act="play">▶ Practicar</button><button data-act="preview" title="Vista previa: escuchar y ver la canción">👂</button><button data-act="save" title="Guardar el archivo .mid en tu dispositivo">⬇</button></div>`).join('') +
     (SR_.more ? '<p><button id="sMore">Más resultados</button></p>' : '');
 }
 async function fetchMidi(url) {
@@ -1109,7 +1267,9 @@ async function iaFiles(it) {
 async function iaPlayOrSave(title, url, act, row) {
   try {
     const buf = await fetchMidi(url);
-    if (act === 'save') saveBuffer(title, buf); else loadBuffer(title, buf, 'Archive.org');
+    if (act === 'save') saveBuffer(title, buf);
+    else if (act === 'preview') showPreview(row.querySelector('.rt'), buf);
+    else loadBuffer(title, buf, 'Archive.org');
   } catch (e) {
     // Archive.org no siempre permite la carga directa desde otra web: se ofrece el enlace de descarga
     const host = row.querySelector('.rt');
@@ -1118,9 +1278,19 @@ async function iaPlayOrSave(title, url, act, row) {
   }
 }
 async function onResultClick(e) {
+  const roll = e.target.closest('.pvr');
+  if (roll) {   // tocar la mini partitura: escuchar desde ese punto
+    const pv = roll.closest('.pv'), r = roll.getBoundingClientRect();
+    playPreview(pv, Math.max(0, (e.clientX - r.left) / r.width) * pv._a.dur); return;
+  }
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.pv) { const pv = t.closest('.pv'); if (PV.pv === pv) stopPreview(); else playPreview(pv); return; }
   if (t.id === 'sMore') { t.disabled = true; doSearch(true); return; }
   if (t.dataset.lib) { libOpen(t.dataset.lib); return; }
+  if (t.dataset.libprev) {
+    let data = null; try { data = localStorage.getItem('allegro.midi.' + t.dataset.libprev); } catch (_) {}
+    if (data) showPreview(t.closest('.res').querySelector('.rt'), fromB64(data)); return;
+  }
   if (t.dataset.del) { const id = t.dataset.del; libDrop(id); libSave(libLoad().filter(x => x.id !== id)); renderLib(); return; }
   const row = t.closest('.res[data-i]'); if (!row) return;
   const it = SR_.items[+row.dataset.i], act = t.dataset.act, label = t.textContent;
@@ -1128,15 +1298,17 @@ async function onResultClick(e) {
   try {
     if (t.dataset.f != null) { const f = it.files[+t.dataset.f]; await iaPlayOrSave(f.name, f.url, act, row); }
     else if (it.src === 'bit') {
-      const buf = await fetchMidi(it.file);
-      if (act === 'save') saveBuffer(it.title, buf); else loadBuffer(it.title, buf, 'BitMidi');
+      const buf = it.buf || (it.buf = await fetchMidi(it.file));
+      if (act === 'save') saveBuffer(it.title, buf);
+      else if (act === 'preview') showPreview(row.querySelector('.rt'), buf);
+      else loadBuffer(it.title, buf.slice(0), 'BitMidi');
     } else {
       const files = await iaFiles(it);
       if (!files.length) toast('Ese elemento de Archive.org no tiene archivos MIDI.');
       else if (files.length === 1) await iaPlayOrSave(it.title, files[0].url, act, row);
       else row.querySelector('.sub').innerHTML = files.slice(0, 40).map((f, k) => `<div class="res" data-i="${row.dataset.i}">
           <div class="rt"><div>${esc(f.name)}</div></div>
-          <button class="primary" data-act="play" data-f="${k}">▶</button><button data-act="save" data-f="${k}">⬇</button></div>`).join('');
+          <button class="primary" data-act="play" data-f="${k}">▶</button><button data-act="preview" data-f="${k}">👂</button><button data-act="save" data-f="${k}">⬇</button></div>`).join('');
     }
   } catch (err) { toast('No he podido descargarla: ' + err.message); }
   t.disabled = false; t.textContent = label;
