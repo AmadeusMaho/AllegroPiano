@@ -78,6 +78,38 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 #micBar i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent)}
 #micBar u{position:absolute;top:0;bottom:0;width:2px;background:#ffcc4d;left:0}
 #micNote{min-width:46px;color:var(--text)}
+#searchModal{position:absolute;inset:0;z-index:25;background:rgba(8,10,14,.78);display:flex;align-items:flex-start;justify-content:center;padding:12px}
+#searchModal .card{width:min(780px,100%);max-height:100%;display:flex;flex-direction:column;padding:16px 18px}
+.sbar{display:flex;gap:8px;margin-right:28px}
+.sbar input{flex:1;min-width:0;font:16px system-ui,sans-serif;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e13;color:var(--text)}
+.chips{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0 2px;align-items:center;color:#c4ccd8;font-size:13px}
+.chips label{display:flex;gap:5px;align-items:center;cursor:pointer}
+.sStatus{color:var(--muted);font-size:12px}
+.ext{color:var(--muted);font-size:12px;margin:6px 0 2px}
+.ext a{color:var(--accent2);margin-right:10px;white-space:nowrap}
+#sResults{overflow:auto;flex:1;min-height:80px;margin-top:8px}
+.res{display:flex;align-items:center;gap:8px;padding:8px 2px;border-top:1px solid var(--line)}
+.res .rt{flex:1;min-width:0}
+.res .rt>div:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res small{color:var(--muted)}
+.res button{padding:6px 10px;flex:none}
+.res .sub{margin-top:4px}
+.res .sub .res{border-top:1px dashed var(--line);padding:5px 0 5px 10px}
+.badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#22314a;color:#bcd3f5;margin-right:6px}
+.badge.ia{background:#3a2f1d;color:#f3d9a8}
+.badge.lib{background:#1d3a2f;color:#b8f5d0}
+#sResults h3{font-size:14px;color:var(--muted);margin:6px 2px;font-weight:600}
+@media (max-height:520px){
+  #searchModal{padding:4px}
+  #searchModal .card{padding:8px 10px;max-height:100%}
+  #searchModal h2,.ext small,.ext br{display:none}
+  .sbar{margin-right:36px}
+  .sbar input,.sbar button{min-height:36px;padding-top:4px;padding-bottom:4px}
+  .chips{margin-top:4px}
+  .ext{margin:2px 0;white-space:nowrap;overflow-x:auto}
+  #sResults{margin-top:4px}
+  .res{padding:4px 2px}
+}
 #micDiag{position:absolute;right:10px;top:10px;max-width:60%;text-align:right;font:12px/1.4 ui-monospace,Consolas,monospace;color:#9fb0c6;background:rgba(14,17,22,.8);padding:4px 8px;border-radius:6px;pointer-events:none;z-index:5}
 @media (max-width:900px), (pointer:coarse){
   #top{flex-wrap:nowrap;overflow-x:auto;padding:6px 8px;gap:6px;scrollbar-width:none}
@@ -98,6 +130,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 <div id="app">
   <header id="top">
     <div class="brand" id="brand" title="Ayuda">🎹 <b>Allegro Piano</b></div>
+    <button id="searchBtn" title="Buscar canciones MIDI en internet">🔎 Buscar</button>
     <button id="openBtn" title="Abrir un archivo .mid (también puedes arrastrarlo)">📂 Abrir MIDI</button>
     <input type="file" id="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
     <button id="demoBtn">Demo</button>
@@ -143,6 +176,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
         <p><b>Espera</b>: la canción se detiene hasta que tocas las notas correctas.<br><b>Ritmo</b>: no se detiene y puntúa lo a tiempo que tocas.</p>
         <div class="btns">
           <button class="primary" id="wDemo">Probar demo: Oda a la alegría</button>
+          <button id="wSearch">🔎 Buscar canciones</button>
           <button id="wMic">🎤 Sin cable: usar micrófono</button>
           <button id="wOpen">📂 Abrir archivo MIDI</button>
         </div>
@@ -152,6 +186,23 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
     </div>
 
     <div id="results" class="overlay" hidden><div class="card" id="resultsCard"></div></div>
+    <div id="searchModal" hidden>
+      <div class="card">
+        <button class="x" id="sClose" title="Cerrar (Esc)">✕</button>
+        <h2>🔎 Buscar canciones MIDI</h2>
+        <form id="sForm" class="sbar">
+          <input id="sQ" type="search" placeholder="Ej.: Für Elise, Mario, Coldplay piano…" autocomplete="off" enterkeyhint="search">
+          <button class="primary" type="submit" id="sGo">Buscar</button>
+        </form>
+        <div class="chips">
+          <label><input type="checkbox" id="srcBit" checked> BitMidi</label>
+          <label><input type="checkbox" id="srcIA" checked> Archive.org</label>
+          <span id="sStatus" class="sStatus"></span>
+        </div>
+        <div class="ext" id="sExt"></div>
+        <div id="sResults"></div>
+      </div>
+    </div>
     <div id="dropHint" class="overlay" hidden><div class="card">Suelta el archivo MIDI aquí</div></div>
     <div id="toast"></div>
   </main>
@@ -515,7 +566,7 @@ function bindMidi() {
 }
 
 // Micrófono: detecta la nota que suena (algoritmo YIN) y los ataques de cada tecla
-const MIC_LAT = 0.09;
+const MIC_LAT = 0.065;
 const MIC = { on: false, stream: null, an: null, raw: null, ds: null, d: null, sr: 48000, timer: 0,
   cur: null, cand: null, candN: 0, prev: 0, noise: 0.003, peak: 0, onsetAt: 0, lowN: 0, autoUntil: new Map() };
 async function toggleMic() {
@@ -534,14 +585,17 @@ async function toggleMic() {
   // En iPhone el audio puede quedarse en pausa al activar el micro: reanudarlo
   try { if (AC.state !== 'running') await AC.resume(); } catch (e) {}
   const src = AC.createMediaStreamSource(MIC.stream);
-  const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 45;
+  // Doble filtro paso alto a 80 Hz: quita el zumbido eléctrico (50/60 Hz) y ruidos graves.
+  // Las notas más graves se siguen detectando por sus armónicos.
+  const hp1 = AC.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = HP_FREQ;
+  const hp2 = AC.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = HP_FREQ;
   MIC.an = AC.createAnalyser(); MIC.an.fftSize = 4096;
   // Salida en silencio hacia los altavoces: algunos navegadores no procesan nodos desconectados
   const mute = AC.createGain(); mute.gain.value = 0;
-  src.connect(hp).connect(MIC.an); MIC.an.connect(mute).connect(AC.destination);
+  src.connect(hp1).connect(hp2).connect(MIC.an); MIC.an.connect(mute).connect(AC.destination);
   MIC.src = src; MIC.mute = mute;
-  MIC.raw = new Float32Array(4096); MIC.ds = new Float32Array(2048); MIC.d = new Float32Array(1024);
-  MIC.sr = AC.sampleRate / 2; MIC.noise = 0.001; MIC.cur = null; MIC.cand = null; MIC.candN = 0; MIC.lastF = 0;
+  MIC.raw = new Float32Array(4096);
+  MIC.sr = AC.sampleRate; MIC.noise = 0.001; MIC.cur = null; MIC.cand = null; MIC.candN = 0; MIC.lastF = 0;
   MIC.on = true; MIC.timer = setInterval(micTick, 25);
   $('#micInfo').hidden = false; $('#micDiag').hidden = false; $('#welcome').hidden = !!S.song || $('#welcome').hidden;
   updateButtons();
@@ -554,24 +608,55 @@ function stopMic() {
   try { MIC.src.disconnect(); MIC.mute.disconnect(); } catch (e) {}
   MIC.cur = null; MIC.on = false; $('#micInfo').hidden = true; $('#micDiag').hidden = true; updateButtons();
 }
-function yin(x, sr) {
-  const W = 1024, tMin = Math.max(2, Math.floor(sr / 2100)), tMax = Math.min(Math.floor(sr / 50), x.length - W - 2);
-  const o = x.length - W - tMax - 1, d = MIC.d;   // usar las muestras más recientes
-  let run = 0; d[0] = 1;
-  for (let tau = 1; tau <= tMax; tau++) {
-    let s = 0;
-    for (let i = 0; i < W; i++) { const v = x[o + i] - x[o + i + tau]; s += v * v; }
-    run += s; d[tau] = run ? s * tau / run : 1;
+// Detector de tono MPM (McLeod): autocorrelación normalizada calculada con FFT, a resolución completa
+const HP_FREQ = 80;
+const MPM = (() => {
+  const N = 2048, n = 4096, re = new Float64Array(n), im = new Float64Array(n), xs = new Float64Array(N), nsdf = new Float64Array(N / 2 + 1);
+  const rev = new Uint32Array(n), cs = new Float64Array(n / 2), sn = new Float64Array(n / 2);
+  for (let i = 0, bits = Math.log2(n); i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  for (let i = 0; i < n / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / n); sn[i] = Math.sin(2 * Math.PI * i / n); }
+  function fft(inv) {
+    for (let i = 0; i < n; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let i = 0; i < n; i += size) for (let j = 0, k = 0; j < half; j++, k += step) {
+        const wr = cs[k], wi = inv ? sn[k] : -sn[k], a = i + j, b = a + half;
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
   }
-  let tau = -1;
-  for (let t = tMin; t <= tMax; t++) if (d[t] < 0.15) { while (t + 1 <= tMax && d[t + 1] < d[t]) t++; tau = t; break; }
-  if (tau < 0) {
-    let best = tMin; for (let t = tMin; t <= tMax; t++) if (d[t] < d[best]) best = t;
-    if (d[best] > 0.3) return null; tau = best;
-  }
-  const a = d[tau - 1], b = d[tau], c = tau + 1 <= tMax ? d[tau + 1] : b, den = a + c - 2 * b;
-  return sr / (tau + (den ? (a - c) / (2 * den) : 0));
-}
+  return function detect(x, sr) {
+    const off = x.length - N; let mean = 0;
+    for (let i = 0; i < N; i++) mean += x[off + i]; mean /= N;
+    let m = 0;
+    for (let i = 0; i < N; i++) { const v = x[off + i] - mean; xs[i] = v; m += 2 * v * v; }
+    if (m < 1e-12) return null;
+    re.fill(0); im.fill(0); re.set(xs);
+    fft(false);
+    for (let k = 0; k < n; k++) { re[k] = re[k] * re[k] + im[k] * im[k]; im[k] = 0; }
+    fft(true);
+    const maxTau = Math.min(N / 2, Math.floor(sr / 40)), minTau = Math.max(2, Math.floor(sr / 4500));
+    nsdf[0] = 1;
+    for (let tau = 1; tau <= maxTau; tau++) { m -= xs[tau - 1] * xs[tau - 1] + xs[N - tau] * xs[N - tau]; nsdf[tau] = m > 1e-12 ? 2 * (re[tau] / n) / m : 0; }
+    // Máximos de cada lóbulo positivo, saltando el primero (alrededor de 0)
+    const peaks = []; let tau = 1;
+    while (tau < maxTau && nsdf[tau] > 0) tau++;
+    let pos = false, cm = 0, ct = 0;
+    for (; tau <= maxTau; tau++) {
+      if (nsdf[tau] > 0) { if (!pos) { pos = true; cm = 0; } if (nsdf[tau] > cm) { cm = nsdf[tau]; ct = tau; } }
+      else if (pos) { pos = false; if (ct >= minTau) peaks.push(ct); }
+    }
+    if (pos && ct >= minTau && ct < maxTau) peaks.push(ct);
+    if (!peaks.length) return null;
+    let top = 0; for (const p of peaks) if (nsdf[p] > top) top = nsdf[p];
+    const best = peaks.find(p => nsdf[p] >= 0.88 * top);
+    const clarity = nsdf[best];
+    if (clarity < 0.55) return null;
+    const a = nsdf[best - 1], b = nsdf[best], c = nsdf[best + 1], den = a + c - 2 * b;
+    return { f: sr / (best + (den ? (a - c) / (2 * den) : 0)), clarity };
+  };
+})();
 function micTick() {
   const raw = MIC.raw; MIC.an.getFloatTimeDomainData(raw);
   let s = 0; for (let i = 3072; i < 4096; i++) s += raw[i] * raw[i];
@@ -583,9 +668,8 @@ function micTick() {
   MIC.prev = rms;
   let midi = null; MIC.lastF = 0;
   if (rms > gate) {
-    const ds = MIC.ds; for (let i = 0; i < 2048; i++) ds[i] = (raw[2 * i] + raw[2 * i + 1]) * 0.5;
-    const f = yin(ds, MIC.sr);
-    if (f) { MIC.lastF = f; const m = 69 + 12 * Math.log2(f / 440), mr = Math.round(m); if (Math.abs(m - mr) < 0.4 && mr >= 21 && mr <= 108) midi = mr; }
+    const r = MPM(raw, MIC.sr);
+    if (r) { const f = r.f; MIC.lastF = f; const m = 69 + 12 * Math.log2(f / 440), mr = Math.round(m); if (Math.abs(m - mr) < 0.4 && mr >= 21 && mr <= 108) midi = mr; }
   }
   MIC.lastRms = rms; MIC.lastGate = gate;
   if (midi != null) { const until = MIC.autoUntil.get(midi); if (until && until > now) midi = null; }   // es el acompañamiento de la app
@@ -643,7 +727,8 @@ function initTouch() {
 const KEYMAP = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
 let kbOct = 60; const kbDown = new Map();
 addEventListener('keydown', e => {
-  if (e.target.matches('input[type=file], select') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Escape' && !$('#searchModal').hidden) { closeSearch(); return; }
+  if (e.target.closest('input:not([type=range]):not([type=checkbox]), textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
   if (e.repeat) return;
   if (e.code === 'KeyR') { restart(); return; }
@@ -889,9 +974,172 @@ function toast(msg, info = false) {
 
 async function loadFile(file) {
   try {
-    const parts = parseMidi(await file.arrayBuffer());
-    loadSong(file.name.replace(/\.(mid|midi)$/i, ''), parts);
+    loadBuffer(file.name.replace(/\.(mid|midi)$/i, ''), await file.arrayBuffer(), 'Archivo');
   } catch (e) { toast('No he podido leer «' + file.name + '»: ' + e.message); }
+}
+// Carga un MIDI (de archivo, búsqueda o biblioteca) y lo guarda en «Tus canciones»
+function loadBuffer(title, buf, src, save = true) {
+  const parts = parseMidi(buf);
+  loadSong(title, parts);
+  if (save) libAdd(title, src, buf);
+  closeSearch();
+}
+
+/* ───────────── Biblioteca local («Tus canciones») ───────────── */
+const LIB_KEY = 'allegro.biblioteca', LIB_MAX = 25;
+const libLoad = () => { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '[]'); } catch (e) { return []; } };
+const libSave = list => { try { localStorage.setItem(LIB_KEY, JSON.stringify(list)); } catch (e) {} };
+const libDrop = id => { try { localStorage.removeItem('allegro.midi.' + id); } catch (e) {} };
+function toB64(buf) { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function fromB64(s) { const bin = atob(s), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; }
+function libAdd(title, src, buf) {
+  let list = libLoad();
+  for (const x of list.filter(x => x.title === title)) libDrop(x.id);
+  list = list.filter(x => x.title !== title);
+  const id = 'm' + Date.now().toString(36);
+  try { localStorage.setItem('allegro.midi.' + id, toB64(buf)); } catch (e) { return; }   // sin espacio: no se guarda
+  list.unshift({ id, title, src, at: Date.now() });
+  for (const old of list.splice(LIB_MAX)) libDrop(old.id);
+  libSave(list);
+}
+function libOpen(id) {
+  const it = libLoad().find(x => x.id === id); if (!it) return;
+  let data = null; try { data = localStorage.getItem('allegro.midi.' + id); } catch (e) {}
+  if (!data) { toast('Esa canción ya no está guardada en este dispositivo.'); return; }
+  try { loadBuffer(it.title, fromB64(data), it.src, false); libAdd(it.title, it.src, fromB64(data)); }
+  catch (e) { toast('No he podido abrirla: ' + e.message); }
+}
+
+/* ───────────── Buscador de MIDIs ───────────── */
+const SR_ = { q: '', page: 0, items: [], more: false };
+const PAGE = 15;
+const EXT = [
+  ['Mutopia (clásica, libre)', q => 'https://www.mutopiaproject.org/cgibin/make-table.cgi?searchingfor=' + q],
+  ['FreeMIDI', q => 'https://freemidi.org/search?q=' + q],
+  ['MIDIWorld', q => 'https://www.midiworld.com/search/?q=' + q],
+  ['VGMusic (videojuegos)', q => 'https://www.google.com/search?q=site%3Avgmusic.com+' + q],
+  ['MuseScore', q => 'https://musescore.com/sheetmusic?text=' + q],
+];
+function openSearch() {
+  $('#searchModal').hidden = false; $('#partsPanel').hidden = true;
+  renderExt($('#sQ').value.trim());
+  if (!SR_.items.length || !$('#sQ').value.trim()) renderLib();
+  setTimeout(() => $('#sQ').focus(), 50);
+}
+function closeSearch() { $('#searchModal').hidden = true; }
+function renderExt(q) {
+  const e = encodeURIComponent(q || 'piano');
+  $('#sExt').innerHTML = 'Buscar también en: ' + EXT.map(([n, f]) => `<a href="${esc(f(e))}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join('') +
+    '<br><small>En esas webs descargas el .mid y luego lo abres con 📂 Abrir MIDI.</small>';
+}
+function renderLib() {
+  const list = libLoad();
+  $('#sResults').innerHTML = list.length
+    ? '<h3>Tus canciones (guardadas en este dispositivo)</h3>' + list.map(x => `<div class="res">
+        <div class="rt"><div><span class="badge lib">${esc(x.src)}</span>${esc(x.title)}</div><small>${new Date(x.at).toLocaleDateString('es')}</small></div>
+        <button class="primary" data-lib="${esc(x.id)}">▶ Practicar</button><button data-del="${esc(x.id)}" title="Quitar de la lista">🗑</button></div>`).join('')
+    : '<p class="hint">Escribe el nombre de una canción o de un artista. Hay más resultados en inglés («moonlight sonata», «river flows in you»…). Añade «piano» para encontrar arreglos de piano.</p>';
+}
+async function searchBit(q, p) {
+  const r = await fetch(`https://bitmidi.com/api/midi/search?q=${encodeURIComponent(q)}&page=${p}&pageSize=${PAGE}`);
+  if (!r.ok) throw new Error(r.status);
+  const j = (await r.json()).result;
+  return { total: j.total, items: j.results.map(x => ({ src: 'bit', title: String(x.name).replace(/\.(mid|midi|kar)$/i, ''),
+    meta: `${Number(x.plays || 0).toLocaleString('es')} reproducciones`, file: 'https://bitmidi.com' + x.downloadUrl, page: 'https://bitmidi.com' + x.url })) };
+}
+async function searchIA(q, p) {
+  const url = 'https://archive.org/advancedsearch.php?q=' + encodeURIComponent(`format:MIDI AND (${q})`) +
+    `&fl[]=identifier&fl[]=title&fl[]=creator&rows=10&page=${p + 1}&output=json`;
+  const r = await fetch(url); if (!r.ok) throw new Error(r.status);
+  const j = (await r.json()).response;
+  return { total: j.numFound, items: j.docs.map(d => ({ src: 'ia', title: String(d.title || d.identifier),
+    meta: [].concat(d.creator || []).join(', '), id: d.identifier, page: 'https://archive.org/details/' + d.identifier })) };
+}
+async function doSearch(more = false) {
+  const q = $('#sQ').value.trim();
+  if (!q) { SR_.items = []; renderLib(); return; }
+  if (!more) { SR_.q = q; SR_.page = 0; SR_.items = []; } else SR_.page++;
+  renderExt(SR_.q);
+  const srcs = [];
+  if ($('#srcBit').checked) srcs.push(['BitMidi', searchBit, PAGE]);
+  if ($('#srcIA').checked) srcs.push(['Archive.org', searchIA, 10]);
+  if (!srcs.length) { $('#sStatus').textContent = 'Marca al menos una fuente.'; return; }
+  $('#sStatus').textContent = 'Buscando…'; $('#sGo').disabled = true;
+  const res = await Promise.all(srcs.map(([name, fn, size]) => fn(SR_.q, SR_.page)
+    .then(r => ({ name, ok: true, total: r.total, items: r.items, full: r.items.length >= size }))
+    .catch(() => ({ name, ok: false, items: [] }))));
+  $('#sGo').disabled = false;
+  const merged = [];
+  for (let i = 0; i < Math.max(0, ...res.map(r => r.items.length)); i++) for (const r of res) if (r.items[i]) merged.push(r.items[i]);
+  SR_.items.push(...merged); SR_.more = res.some(r => r.full);
+  $('#sStatus').textContent = res.map(r => r.ok ? `${r.name}: ${Number(r.total).toLocaleString('es')}` : `${r.name}: no responde`).join(' · ');
+  renderResults();
+}
+function renderResults() {
+  const box = $('#sResults');
+  if (!SR_.items.length) { box.innerHTML = '<p class="hint">Sin resultados. Prueba con otras palabras (en inglés suele haber más) o busca en las webs de arriba.</p>'; return; }
+  box.innerHTML = SR_.items.map((it, i) => `<div class="res" data-i="${i}">
+      <div class="rt"><div><span class="badge ${it.src}">${it.src === 'bit' ? 'BitMidi' : 'Archive.org'}</span>${esc(it.title)}${/piano/i.test(it.title) ? ' 🎹' : ''}</div>
+      <small>${esc(it.meta || '')} · <a href="${esc(it.page)}" target="_blank" rel="noopener">ver en la web ↗</a></small><div class="sub"></div></div>
+      <button class="primary" data-act="play">▶ Practicar</button><button data-act="save" title="Guardar el archivo .mid en tu dispositivo">⬇</button></div>`).join('') +
+    (SR_.more ? '<p><button id="sMore">Más resultados</button></p>' : '');
+}
+async function fetchMidi(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const buf = await r.arrayBuffer(), b = new Uint8Array(buf, 0, 4);
+  if (String.fromCharCode(...b) !== 'MThd') throw new Error('no es un archivo MIDI');
+  return buf;
+}
+function saveBuffer(name, buf) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'audio/midi' }));
+  a.download = name.replace(/[\\/:*?"<>|]+/g, '_') + '.mid';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// Archive.org: un elemento puede tener varios .mid; se listan para elegir
+async function iaFiles(it) {
+  if (it.files) return it.files;
+  const r = await fetch('https://archive.org/metadata/' + encodeURIComponent(it.id)); const j = await r.json();
+  it.files = (j.files || []).filter(f => /\.(mid|midi|kar)$/i.test(f.name)).map(f => ({
+    name: f.name.split('/').pop().replace(/\.(mid|midi|kar)$/i, ''),
+    url: 'https://archive.org/download/' + encodeURIComponent(it.id) + '/' + f.name.split('/').map(encodeURIComponent).join('/') }));
+  return it.files;
+}
+async function iaPlayOrSave(title, url, act, row) {
+  try {
+    const buf = await fetchMidi(url);
+    if (act === 'save') saveBuffer(title, buf); else loadBuffer(title, buf, 'Archive.org');
+  } catch (e) {
+    // Archive.org no siempre permite la carga directa desde otra web: se ofrece el enlace de descarga
+    const host = row.querySelector('.rt');
+    if (!host.querySelector('.dl')) host.insertAdjacentHTML('beforeend', `<div class="dl"><a href="${esc(url)}" target="_blank" rel="noopener">⬇ Descargar desde Archive.org</a> <small>y luego ábrelo con 📂 Abrir MIDI</small></div>`);
+    toast('Archive.org no deja cargarlo directamente. Usa el enlace «Descargar» y ábrelo con 📂 Abrir MIDI.', true);
+  }
+}
+async function onResultClick(e) {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'sMore') { t.disabled = true; doSearch(true); return; }
+  if (t.dataset.lib) { libOpen(t.dataset.lib); return; }
+  if (t.dataset.del) { const id = t.dataset.del; libDrop(id); libSave(libLoad().filter(x => x.id !== id)); renderLib(); return; }
+  const row = t.closest('.res[data-i]'); if (!row) return;
+  const it = SR_.items[+row.dataset.i], act = t.dataset.act, label = t.textContent;
+  t.disabled = true; t.textContent = '…';
+  try {
+    if (t.dataset.f != null) { const f = it.files[+t.dataset.f]; await iaPlayOrSave(f.name, f.url, act, row); }
+    else if (it.src === 'bit') {
+      const buf = await fetchMidi(it.file);
+      if (act === 'save') saveBuffer(it.title, buf); else loadBuffer(it.title, buf, 'BitMidi');
+    } else {
+      const files = await iaFiles(it);
+      if (!files.length) toast('Ese elemento de Archive.org no tiene archivos MIDI.');
+      else if (files.length === 1) await iaPlayOrSave(it.title, files[0].url, act, row);
+      else row.querySelector('.sub').innerHTML = files.slice(0, 40).map((f, k) => `<div class="res" data-i="${row.dataset.i}">
+          <div class="rt"><div>${esc(f.name)}</div></div>
+          <button class="primary" data-act="play" data-f="${k}">▶</button><button data-act="save" data-f="${k}">⬇</button></div>`).join('');
+    }
+  } catch (err) { toast('No he podido descargarla: ' + err.message); }
+  t.disabled = false; t.textContent = label;
 }
 
 // Eventos de la barra superior
@@ -935,6 +1183,11 @@ $('#loopX').onclick = () => { S.loopA = S.loopB = null; updateButtons(); };
 $('#labelsBtn').onclick = () => { S.labels = !S.labels; updateButtons(); };
 $('#soundBtn').onclick = () => { S.appSound = !S.appSound; S.appSoundTouched = true; updateButtons(); };
 $('#micBtn').onclick = $('#wMic').onclick = () => toggleMic();
+$('#searchBtn').onclick = $('#wSearch').onclick = () => openSearch();
+$('#sClose').onclick = () => closeSearch();
+$('#searchModal').onclick = e => { if (e.target.id === 'searchModal') closeSearch(); };
+$('#sForm').onsubmit = e => { e.preventDefault(); $('#sQ').blur(); doSearch(); };
+$('#sResults').onclick = onResultClick;
 $('#outSel').onchange = e => { stopSounds(); S.out = e.target.value && midiAccess ? midiAccess.outputs.get(e.target.value) : null; };
 $('#midiStatus').onclick = () => initMidi();
 $('#brand').onclick = () => { $('#welcome').hidden = false; };

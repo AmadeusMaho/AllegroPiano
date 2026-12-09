@@ -5,6 +5,7 @@ Entrenador de piano en el navegador: las notas caen hacia el teclado y tú las t
 - **Modo Espera**: la canción se para hasta que tocas las notas correctas.
 - **Modo Ritmo**: la canción sigue y puntúa lo a tiempo que tocas (perfecto / bien / justo, combos).
 - Abre cualquier archivo `.mid`, elige qué pistas tocas tú y cuáles suenan solas, ajusta la velocidad y repite tramos con el bucle A–B.
+- **🔎 Buscar**: busca MIDIs en BitMidi (se cargan y practican al momento) y en Archive.org, con enlaces de búsqueda a Mutopia, FreeMIDI, MIDIWorld, VGMusic y MuseScore. Las canciones que practicas quedan en «Tus canciones», guardadas en el dispositivo.
 
 ## Cómo conectar el piano
 
