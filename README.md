@@ -1,0 +1,20 @@
+# Allegro Piano
+
+Entrenador de piano en el navegador: las notas caen hacia el teclado y tú las tocas.
+
+- **Modo Espera**: la canción se para hasta que tocas las notas correctas.
+- **Modo Ritmo**: la canción sigue y puntúa lo a tiempo que tocas (perfecto / bien / justo, combos).
+- Abre cualquier archivo `.mid`, elige qué pistas tocas tú y cuáles suenan solas, ajusta la velocidad y repite tramos con el bucle A–B.
+
+## Cómo conectar el piano
+
+| Forma | Qué necesitas | Navegador |
+|---|---|---|
+| Cable USB (recomendado) | Cable USB-A/USB-C a USB-B | Chrome o Edge (Web MIDI) |
+| Micrófono | Nada: pulsa **🎤 Micro** | Cualquiera moderno, también en el móvil |
+| Teclado del ordenador | `A W S E D F T G Y H U J K`, `Z`/`X` cambian de octava | Cualquiera |
+| Pantalla táctil | Toca las teclas dibujadas | Cualquiera |
+
+Con micrófono funciona mejor con notas sueltas (una mano). Usa auriculares o pon el acompañamiento en *Silencio* para que el micro no lo oiga.
+
+Todo está en un único archivo, `index.html`, sin dependencias.
